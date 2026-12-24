@@ -1,0 +1,7 @@
+{
+    "mcpServers": {
+        "devjourney-mcp": {
+            "url": "https://devjourney-mcp-2.onrender.com/mcp"
+        }
+    }
+}
