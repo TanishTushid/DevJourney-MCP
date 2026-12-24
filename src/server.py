@@ -1,6 +1,7 @@
 import os
 from functools import lru_cache
-
+import sys
+import traceback
 from dotenv import load_dotenv
 from mcp.server import MCPServer
 
@@ -154,15 +155,22 @@ def publish_linkedin_image_post(
 
 if __name__ == "__main__":
     transport = os.getenv("MCP_TRANSPORT", "stdio").strip().lower()
+    host = os.getenv("HOST", "0.0.0.0")
+    port = int(os.getenv("PORT", "8000"))
+    path = os.getenv("MCP_HTTP_PATH", "/mcp")
 
-    if transport == "streamable-http":
-        host = os.getenv("HOST", "0.0.0.0")
-        port = int(os.getenv("PORT", "8000"))
-        mcp.run(
-            transport="streamable-http",
-            host=host,
-            port=port,
-            streamable_http_path=os.getenv("MCP_HTTP_PATH", "/mcp"),
-        )
-    else:
-        mcp.run(transport="stdio")
+    try:
+        if transport == "streamable-http":
+            mcp.run(
+                transport="streamable-http",
+                host=host,
+                port=port,
+                streamable_http_path=path,
+            )
+        else:
+            mcp.run(transport="stdio")
+    except Exception:
+        traceback.print_exc(file=sys.stderr)
+        sys.stderr.flush()
+        raise
+
