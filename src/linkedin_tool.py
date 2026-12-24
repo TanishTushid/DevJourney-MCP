@@ -2,6 +2,7 @@
 import os
 import mimetypes
 from pathlib import Path
+from urllib.parse import quote
 
 import requests
 from dotenv import load_dotenv
@@ -289,4 +290,57 @@ class LinkedInTool:
                 if has_image
                 else "Text post published successfully"
             ),
+        }
+
+    # --------------------------------
+    # 6. GET RECENT POSTS
+    # --------------------------------
+
+    def get_recent_linkedin_posts(self, limit: int = 5):
+
+        if isinstance(limit, bool) or not isinstance(limit, int) or not (1 <= limit <= 100):
+            raise ValueError("limit must be an integer between 1 and 100")
+
+        author_urn = self.get_member_urn()
+        encoded_author = quote(author_urn, safe="")
+
+        url = (
+            f"{self.BASE_URL}/rest/posts"
+            f"?q=author&author={encoded_author}&count={limit}&sortBy=CREATED"
+        )
+
+        response = self.session.get(
+            url,
+            headers=self.headers,
+            timeout=30,
+        )
+
+        if response.status_code == 403:
+            raise RuntimeError(
+                "LinkedIn posts access denied. "
+                "Reading member posts requires the restricted r_member_social scope."
+            )
+
+        self._handle_response(response)
+
+        data = response.json()
+        elements = data.get("elements", [])
+
+        posts = [
+            {
+                "id": post.get("id"),
+                "commentary": post.get("commentary"),
+                "created_at": post.get("createdAt"),
+                "last_modified_at": post.get("lastModifiedAt"),
+                "visibility": post.get("visibility"),
+                "lifecycle_state": post.get("lifecycleState"),
+                "has_media": bool(post.get("content", {}).get("media")),
+            }
+            for post in elements
+        ]
+
+        return {
+            "author_urn": author_urn,
+            "count": len(posts),
+            "posts": posts,
         }
