@@ -1,5 +1,10 @@
+import os
+from functools import lru_cache
 
+from dotenv import load_dotenv
 from mcp.server import MCPServer
+
+load_dotenv()
 
 try:
     from src.github_tool import GitHubTool
@@ -17,11 +22,17 @@ mcp = MCPServer("DevJourney MCP")
 
 
 # ----------------------------------------
-# INITIALIZE INTEGRATIONS
+# LAZY INTEGRATIONS
 # ----------------------------------------
 
-github = GitHubTool()
-linkedin = LinkedInTool()
+@lru_cache(maxsize=1)
+def get_github() -> GitHubTool:
+    return GitHubTool()
+
+
+@lru_cache(maxsize=1)
+def get_linkedin() -> LinkedInTool:
+    return LinkedInTool()
 
 
 # ========================================
@@ -31,13 +42,13 @@ linkedin = LinkedInTool()
 @mcp.tool()
 def get_repo_info() -> dict:
     """Get information about the LeetCode GitHub repository."""
-    return github.get_repo_info()
+    return get_github().get_repo_info()
 
 
 @mcp.tool()
 def get_repo_structure() -> dict:
     """Get existing folders and files in the repository."""
-    return github.get_repo_structure()
+    return get_github().get_repo_structure()
 
 
 @mcp.tool()
@@ -45,7 +56,7 @@ def upload_solution(
     topic: str,
     filename: str,
     content: str,
-    commit_message: str | None = None
+    commit_message: str | None = None,
 ) -> dict:
     """
     Upload a LeetCode solution into its corresponding DSA folder.
@@ -56,11 +67,11 @@ def upload_solution(
         content: Complete Python solution code.
         commit_message: Optional Git commit message.
     """
-    return github.upload_solution(
+    return get_github().upload_solution(
         topic=topic,
         filename=filename,
         content=content,
-        commit_message=commit_message
+        commit_message=commit_message,
     )
 
 
@@ -76,7 +87,7 @@ def get_linkedin_profile() -> dict:
     Returns:
         Name, person ID and author URN.
     """
-    return linkedin.get_profile()
+    return get_linkedin().get_profile()
 
 
 @mcp.tool()
@@ -84,7 +95,7 @@ def get_linkedin_member_urn() -> str:
     """
     Get the authenticated LinkedIn member URN.
     """
-    return linkedin.get_member_urn()
+    return get_linkedin().get_member_urn()
 
 
 @mcp.tool()
@@ -98,13 +109,13 @@ def upload_linkedin_image(image_path: str) -> dict:
     Returns:
         Image upload status and image URN.
     """
-    return linkedin.upload_image(image_path)
+    return get_linkedin().upload_image(image_path)
 
 
 @mcp.tool()
 def create_linkedin_post(
     text: str,
-    image_urn: str | None = None
+    image_urn: str | None = None,
 ) -> dict:
     """
     Publish a LinkedIn post (image is optional).
@@ -113,16 +124,16 @@ def create_linkedin_post(
         text: Post content.
         image_urn: Optional LinkedIn image URN from upload_linkedin_image.
     """
-    return linkedin.create_post(
+    return get_linkedin().create_post(
         text=text,
-        image_urn=image_urn
+        image_urn=image_urn,
     )
 
 
 @mcp.tool()
 def publish_linkedin_image_post(
     text: str,
-    image_path: str | None = None
+    image_path: str | None = None,
 ) -> dict:
     """
     Publish a LinkedIn post, optionally uploading an image first.
@@ -131,9 +142,9 @@ def publish_linkedin_image_post(
         text: LinkedIn post content.
         image_path: Optional absolute path to the image. Omit for a text-only post.
     """
-    return linkedin.publish_image_post(
+    return get_linkedin().publish_image_post(
         text=text,
-        image_path=image_path
+        image_path=image_path,
     )
 
 
@@ -142,4 +153,16 @@ def publish_linkedin_image_post(
 # ========================================
 
 if __name__ == "__main__":
-    mcp.run(transport="stdio")
+    transport = os.getenv("MCP_TRANSPORT", "stdio").strip().lower()
+
+    if transport == "streamable-http":
+        host = os.getenv("HOST", "0.0.0.0")
+        port = int(os.getenv("PORT", "8000"))
+        mcp.run(
+            transport="streamable-http",
+            host=host,
+            port=port,
+            streamable_http_path=os.getenv("MCP_HTTP_PATH", "/mcp"),
+        )
+    else:
+        mcp.run(transport="stdio")
