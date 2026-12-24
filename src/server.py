@@ -1,3 +1,4 @@
+import logging
 import os
 import sys
 import traceback
@@ -7,6 +8,15 @@ from dotenv import load_dotenv
 from mcp.server import MCPServer
 
 load_dotenv()
+
+logger = logging.getLogger("devjourney-mcp")
+if not logger.handlers:
+    handler = logging.StreamHandler(sys.stderr)
+    handler.setFormatter(
+        logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s")
+    )
+    logger.addHandler(handler)
+    logger.setLevel(logging.INFO)
 
 try:
     from src.github_tool import GitHubTool
@@ -51,6 +61,29 @@ def get_repo_info() -> dict:
 def get_repo_structure() -> dict:
     """Get existing folders and files in the repository."""
     return get_github().get_repo_structure()
+
+
+@mcp.tool()
+def check_solution_exists(topic: str, problem_slug: str) -> dict:
+    """
+    Check whether a LeetCode solution already exists in a topic folder on GitHub (read-only).
+
+    Args:
+        topic: DSA topic folder or slug (e.g. 'Sliding_window', 'sliding-window', 'hashing').
+        problem_slug: Problem name or slug (e.g. 'longest_substring', 'longest-substring.py').
+
+    Returns:
+        Dict with exists, topic, problem_slug, matches, and branch.
+    """
+    try:
+        return get_github().solution_exists(topic=topic, problem_slug=problem_slug)
+    except Exception:
+        logger.exception(
+            "check_solution_exists failed for topic=%r problem_slug=%r",
+            topic,
+            problem_slug,
+        )
+        raise
 
 
 @mcp.tool()
@@ -148,6 +181,17 @@ def publish_linkedin_image_post(
         text=text,
         image_path=image_path,
     )
+
+
+@mcp.tool()
+def get_recent_linkedin_posts(limit: int = 10) -> dict:
+    """
+    Get recent LinkedIn posts authored by the authenticated member.
+
+    Args:
+        limit: Maximum number of posts to return (1-100, default 5).
+    """
+    return get_linkedin().get_recent_linkedin_posts(limit=limit)
 
 
 # ========================================
