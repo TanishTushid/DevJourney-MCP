@@ -293,54 +293,128 @@ class LinkedInTool:
         }
 
     # --------------------------------
-    # 6. GET RECENT POSTS
+    # POST URN VALIDATION & HELPERS
     # --------------------------------
 
-    def get_recent_linkedin_posts(self, limit: int = 5):
+    VALID_POST_URN_PREFIXES = ("urn:li:share:", "urn:li:ugcPost:")
 
-        if isinstance(limit, bool) or not isinstance(limit, int) or not (1 <= limit <= 100):
-            raise ValueError("limit must be an integer between 1 and 100")
+    def _validate_post_urn(self, post_urn: str) -> str:
+        if not isinstance(post_urn, str) or not post_urn.strip():
+            raise ValueError("post_urn must be a non-empty string")
 
-        author_urn = self.get_member_urn()
-        encoded_author = quote(author_urn, safe="")
+        cleaned = post_urn.strip()
 
-        url = (
-            f"{self.BASE_URL}/rest/posts"
-            f"?q=author&author={encoded_author}&count={limit}&sortBy=CREATED"
+        for prefix in self.VALID_POST_URN_PREFIXES:
+            if cleaned.startswith(prefix) and len(cleaned) > len(prefix):
+                return cleaned
+
+        raise ValueError(
+            "Invalid LinkedIn post URN. Expected format: "
+            "urn:li:share:<id> or urn:li:ugcPost:<id>"
         )
 
-        response = self.session.get(
+    def _format_http_error(self, response, action: str) -> str:
+        status = response.status_code
+        detail = (response.text or "").strip()
+
+        if status == 401:
+            return (
+                f"LinkedIn authentication failed (401) while {action}. "
+                f"Check LINKEDIN_ACCESS_TOKEN. Details: {detail}"
+            )
+        if status == 403:
+            return (
+                f"LinkedIn permission denied (403) while {action}. "
+                "Your access token may not authorize this operation even if "
+                f"w_member_social is enabled. Details: {detail}"
+            )
+        if status == 404:
+            return (
+                f"LinkedIn post not found (404) while {action}. "
+                f"Verify the post URN. Details: {detail}"
+            )
+
+        return f"LinkedIn API Error ({status}) while {action}: {detail}"
+
+    # --------------------------------
+    # 6. EDIT POST (PARTIAL_UPDATE)
+    # --------------------------------
+
+    def edit_post(self, post_urn: str, new_text: str) -> dict:
+
+        valid_urn = self._validate_post_urn(post_urn)
+
+        if not isinstance(new_text, str) or not new_text.strip():
+            raise ValueError("new_text cannot be empty")
+
+        encoded_urn = quote(valid_urn, safe="")
+        url = f"{self.BASE_URL}/rest/posts/{encoded_urn}"
+
+        headers = {
+            **self.json_headers,
+            "X-RestLi-Method": "PARTIAL_UPDATE",
+        }
+
+        payload = {
+            "patch": {
+                "$set": {
+                    "commentary": new_text.strip()
+                }
+            }
+        }
+
+        response = self.session.post(
+            url,
+            headers=headers,
+            json=payload,
+            timeout=30,
+        )
+
+        if not response.ok:
+            raise RuntimeError(
+                self._format_http_error(response, f"editing post {valid_urn}")
+            )
+
+        return {
+            "success": True,
+            "action": "edited",
+            "post_urn": valid_urn,
+            "status_code": response.status_code,
+            "message": "LinkedIn post updated successfully",
+        }
+
+    # --------------------------------
+    # 7. DELETE POST
+    # --------------------------------
+
+    def delete_post(self, post_urn: str) -> dict:
+
+        valid_urn = self._validate_post_urn(post_urn)
+
+        encoded_urn = quote(valid_urn, safe="")
+        url = f"{self.BASE_URL}/rest/posts/{encoded_urn}"
+
+        response = self.session.delete(
             url,
             headers=self.headers,
             timeout=30,
         )
 
-        if response.status_code == 403:
-            raise RuntimeError(
-                "LinkedIn posts access denied. "
-                "Reading member posts requires the restricted r_member_social scope."
-            )
-
-        self._handle_response(response)
-
-        data = response.json()
-        elements = data.get("elements", [])
-
-        posts = [
-            {
-                "id": post.get("id"),
-                "commentary": post.get("commentary"),
-                "created_at": post.get("createdAt"),
-                "last_modified_at": post.get("lastModifiedAt"),
-                "visibility": post.get("visibility"),
-                "lifecycle_state": post.get("lifecycleState"),
-                "has_media": bool(post.get("content", {}).get("media")),
+        if not response.ok:
+            return {
+                "success": False,
+                "action": "delete_failed",
+                "post_urn": valid_urn,
+                "status_code": response.status_code,
+                "error": self._format_http_error(
+                    response, f"deleting post {valid_urn}"
+                ),
             }
-            for post in elements
-        ]
 
         return {
-            "author_urn": author_urn,
-            "count": len(posts),
-            "posts": posts,
+            "success": True,
+            "action": "deleted",
+            "post_urn": valid_urn,
+            "status_code": response.status_code,
+            "message": "LinkedIn post deleted successfully",
         }

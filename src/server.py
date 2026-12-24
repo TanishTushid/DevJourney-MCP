@@ -184,14 +184,37 @@ def publish_linkedin_image_post(
 
 
 @mcp.tool()
-def get_recent_linkedin_posts(limit: int = 10) -> dict:
+def edit_linkedin_post(
+    post_urn: str,
+    new_text: str,
+) -> dict:
     """
-    Get recent LinkedIn posts authored by the authenticated member.
+    Edit the commentary text of an existing LinkedIn post via PARTIAL_UPDATE.
 
     Args:
-        limit: Maximum number of posts to return (1-100, default 5).
+        post_urn: LinkedIn post URN (e.g. 'urn:li:share:...' or 'urn:li:ugcPost:...').
+        new_text: Updated post commentary text.
     """
-    return get_linkedin().get_recent_linkedin_posts(limit=limit)
+    try:
+        return get_linkedin().edit_post(post_urn=post_urn, new_text=new_text)
+    except Exception:
+        logger.exception("edit_linkedin_post failed for post_urn=%r", post_urn)
+        raise
+
+
+@mcp.tool()
+def delete_linkedin_post(post_urn: str) -> dict:
+    """
+    Delete an existing LinkedIn post by its post URN.
+
+    Args:
+        post_urn: LinkedIn post URN (e.g. 'urn:li:share:...' or 'urn:li:ugcPost:...').
+    """
+    try:
+        return get_linkedin().delete_post(post_urn=post_urn)
+    except Exception:
+        logger.exception("delete_linkedin_post failed for post_urn=%r", post_urn)
+        raise
 
 
 # ========================================

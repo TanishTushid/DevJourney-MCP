@@ -20,7 +20,7 @@
 ## Features
 
 - **GitHub Integration** — Inspect repository metadata, list folders/files, check whether a solution already exists (`404`-safe, case/hyphen-insensitive folder & slug normalization), and create or update Python LeetCode solutions inside their matching DSA folder.
-- **LinkedIn Integration** — Fetch your authenticated profile and member URN, optionally upload screenshots (`JPG`, `JPEG`, `PNG`, `GIF`), publish text-only or image posts, and retrieve recent posts (requires `r_member_social`).
+- **LinkedIn Integration** — Fetch your authenticated profile and member URN, optionally upload screenshots (`JPG`, `JPEG`, `PNG`, `GIF`), publish text-only or image posts, and edit or delete existing posts.
 - **Dual Transport Support** — Runs locally over `stdio` (via `main.py`) or remotely over **Streamable HTTP** (via `src/server.py`, ready for Render deployment).
 - **Env-Driven Configuration** — Loads credentials lazily and safely from the project root `.env` file or host environment variables.
 - **Structured Error Logging** — Logs tracebacks to `stderr` so `stdio` stays clean and remote hosts (like Render) capture real errors.
@@ -37,6 +37,7 @@ DevJourney MCP/
 │   └── linkedin_tool.py             # LinkedIn REST API wrapper
 ├── tests/
 │   ├── test_check_solution_exists.py # Mocked unit tests for check_solution_exists
+│   ├── test_linkedin_posts.py       # Mocked unit tests for edit/delete LinkedIn posts
 │   ├── test_github.py               # Live test script - uploads a sample solution
 │   └── test_linkedin.py             # Live test script - publishes a sample image post
 ├── assets/
@@ -74,7 +75,8 @@ DevJourney MCP/
 | `upload_linkedin_image` | `image_path` | Upload a local image (`JPG`, `JPEG`, `PNG`, `GIF`) and return its image URN. |
 | `create_linkedin_post` | `text`, `image_urn?` | Publish a public LinkedIn post (text-only if `image_urn` is omitted). |
 | `publish_linkedin_image_post` | `text`, `image_path?` | All-in-one helper: optionally upload an image and publish a text or image post. |
-| `get_recent_linkedin_posts` | `limit?` (default `5`, `1-100`) | Fetch recent posts authored by the authenticated member. Requires LinkedIn's restricted `r_member_social` scope. |
+| `edit_linkedin_post` | `post_urn`, `new_text` | Edit the commentary text of an existing LinkedIn post using `PARTIAL_UPDATE` (requires API permission on the token). |
+| `delete_linkedin_post` | `post_urn` | Delete an existing LinkedIn post by URN and return a structured success/failure response. |
 
 ---
 
@@ -105,8 +107,7 @@ DevJourney MCP/
 - A **GitHub Personal Access Token** with repository contents read/write permission
 - A **LinkedIn OAuth 2.0 Access Token** with:
   - `openid` and `profile` (for profile/URN lookup)
-  - `w_member_social` (for creating posts and uploading images)
-  - `r_member_social` *(restricted, optional)* — required only for `get_recent_linkedin_posts`
+  - `w_member_social` (for creating posts and uploading images; edit/delete operations still depend on LinkedIn API authorization for your app/token)
 
 ### Install Dependencies
 
@@ -215,7 +216,7 @@ Set `MCP_TRANSPORT=stdio` if you want `src/server.py` to run over `stdio` instea
 ### Unit Tests (Mocked / Safe)
 
 ```bash
-python -m unittest tests/test_check_solution_exists.py -v
+python -m unittest tests/test_check_solution_exists.py tests/test_linkedin_posts.py -v
 ```
 
 ### Read-Only Connectivity Check
