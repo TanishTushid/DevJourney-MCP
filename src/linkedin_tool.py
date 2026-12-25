@@ -1,4 +1,10 @@
+<<<<<<< HEAD
 import logging
+=======
+
+import os
+import re
+>>>>>>> 356ee57 (Update project code)
 import mimetypes
 import os
 import sys
@@ -56,6 +62,272 @@ class LinkedInTool:
             raise RuntimeError(self._format_http_error(response, action))
         return response
 
+<<<<<<< HEAD
+=======
+    # --------------------------------
+    # 1. GET LINKEDIN PROFILE
+    # --------------------------------
+
+    def get_profile(self):
+
+        response = self.session.get(
+            f"{self.BASE_URL}/v2/userinfo",
+            headers={
+                "Authorization": f"Bearer {self.access_token}"
+            },
+            timeout=30,
+        )
+
+        if response.status_code == 403:
+            raise RuntimeError(
+                "LinkedIn profile access denied. "
+                "Check OAuth scopes: openid and profile."
+            )
+
+        self._handle_response(response)
+
+        profile = response.json()
+
+        self.person_id = profile.get("sub")
+
+        if not self.person_id:
+            raise RuntimeError(
+                "LinkedIn did not return the member ID (sub)"
+            )
+
+        return {
+            "name": profile.get("name"),
+            "person_id": self.person_id,
+            "author_urn": self.get_member_urn(),
+        }
+
+    # --------------------------------
+    # 2. GET MEMBER URN
+    # --------------------------------
+
+    def get_member_urn(self):
+
+        if not self.person_id:
+            self.get_profile()
+
+        return f"urn:li:person:{self.person_id}"
+
+    # --------------------------------
+    # 3. UPLOAD IMAGE
+    # --------------------------------
+
+    def upload_image(self, image_path):
+
+        image_path = Path(image_path)
+
+        if not image_path.is_file():
+            raise FileNotFoundError(
+                f"Image not found: {image_path}"
+            )
+
+        content_type, _ = mimetypes.guess_type(image_path.name)
+
+        supported_types = {
+            "image/jpeg",
+            "image/png",
+            "image/gif",
+        }
+
+        if content_type not in supported_types:
+            raise ValueError(
+                "Only JPG, JPEG, PNG and GIF images are supported"
+            )
+
+        author_urn = self.get_member_urn()
+
+        # Step 1: Initialize image upload
+
+        initialize_url = (
+            f"{self.BASE_URL}/rest/images?action=initializeUpload"
+        )
+
+        payload = {
+            "initializeUploadRequest": {
+                "owner": author_urn
+            }
+        }
+
+        response = self.session.post(
+            initialize_url,
+            headers=self.json_headers,
+            json=payload,
+            timeout=30,
+        )
+
+        self._handle_response(response)
+
+        upload_data = response.json().get("value", {})
+
+        upload_url = upload_data.get("uploadUrl")
+        image_urn = upload_data.get("image")
+
+        if not upload_url or not image_urn:
+            raise RuntimeError(
+                "LinkedIn did not return uploadUrl or image URN"
+            )
+
+        # Step 2: Upload image binary
+
+        with image_path.open("rb") as image_file:
+
+            upload_response = self.session.put(
+                upload_url,
+                data=image_file,
+                headers={
+                    "Content-Type": content_type
+                },
+                timeout=120,
+            )
+
+        self._handle_response(upload_response)
+
+        return {
+            "success": True,
+            "image_urn": image_urn,
+            "message": "Image uploaded successfully",
+        }
+
+    # --------------------------------
+    # 4. CREATE POST (TEXT OR IMAGE)
+    # --------------------------------
+
+    def create_post(self, text, image_urn=None):
+
+        if not text or not text.strip():
+            raise ValueError("Post text cannot be empty")
+
+        has_image = image_urn is not None and (
+            not isinstance(image_urn, str) or bool(image_urn.strip())
+        )
+
+        if has_image:
+            if not isinstance(image_urn, str) or not image_urn.startswith("urn:li:image:"):
+                raise ValueError("Invalid LinkedIn image URN")
+
+        author_urn = self.get_member_urn()
+
+        post_url = f"{self.BASE_URL}/rest/posts"
+
+        payload = {
+            "author": author_urn,
+            "commentary": self._escape_little_text(text.strip()),
+            "visibility": "PUBLIC",
+            "distribution": {
+                "feedDistribution": "MAIN_FEED",
+                "targetEntities": [],
+                "thirdPartyDistributionChannels": [],
+            },
+            "lifecycleState": "PUBLISHED",
+            "isReshareDisabledByAuthor": False,
+        }
+
+        if has_image:
+            payload["content"] = {
+                "media": {
+                    "id": image_urn.strip(),
+                    "title": "LeetCode Accepted Submission",
+                }
+            }
+
+        response = self.session.post(
+            post_url,
+            headers=self.json_headers,
+            json=payload,
+            timeout=30,
+        )
+
+        self._handle_response(response)
+
+        post_id = (
+            response.headers.get("x-restli-id")
+            or response.headers.get("X-RestLi-Id")
+        )
+
+        return {
+            "success": True,
+            "post_id": post_id,
+            "has_image": has_image,
+            "message": "LinkedIn post published successfully",
+        }
+
+    # --------------------------------
+    # 5. PUBLISH POST (OPTIONAL IMAGE)
+    # --------------------------------
+
+    def publish_image_post(self, text, image_path=None):
+
+        if not text or not text.strip():
+            raise ValueError("Post text cannot be empty")
+
+        # Step 1: Fetch profile if required
+
+        if not self.person_id:
+            self.get_profile()
+
+        # Step 2: Upload image if provided
+
+        has_image = image_path is not None and (
+            not isinstance(image_path, str) or bool(image_path.strip())
+        )
+
+        image_result = None
+        image_urn = None
+
+        if has_image:
+            image_result = self.upload_image(image_path)
+            image_urn = image_result["image_urn"]
+
+        # Step 3: Publish post
+
+        post_result = self.create_post(
+            text=text,
+            image_urn=image_urn,
+        )
+
+        return {
+            "success": True,
+            "image": image_result,
+            "post": post_result,
+            "message": (
+                "Image post published successfully"
+                if has_image
+                else "Text post published successfully"
+            ),
+        }
+
+    # --------------------------------
+    # POST URN VALIDATION & HELPERS
+    # --------------------------------
+
+    VALID_POST_URN_PREFIXES = ("urn:li:share:", "urn:li:ugcPost:")
+    _LITTLE_TEXT_RESERVED_RE = re.compile(r"([\\|{}@\[\]()<>#*_~])")
+
+    @classmethod
+    def _escape_little_text(cls, text: str) -> str:
+        """Escape LinkedIn Little Text reserved characters so commentary is not truncated."""
+        return cls._LITTLE_TEXT_RESERVED_RE.sub(r"\\\1", text)
+
+    def _validate_post_urn(self, post_urn: str) -> str:
+        if not isinstance(post_urn, str) or not post_urn.strip():
+            raise ValueError("post_urn must be a non-empty string")
+
+        cleaned = post_urn.strip()
+
+        for prefix in self.VALID_POST_URN_PREFIXES:
+            if cleaned.startswith(prefix) and len(cleaned) > len(prefix):
+                return cleaned
+
+        raise ValueError(
+            "Invalid LinkedIn post URN. Expected format: "
+            "urn:li:share:<id> or urn:li:ugcPost:<id>"
+        )
+
+>>>>>>> 356ee57 (Update project code)
     def _format_http_error(self, response, action: str) -> str:
         status = response.status_code
         detail = (response.text or "").strip()
@@ -365,11 +637,21 @@ class LinkedInTool:
         }
         payload = {"patch": {"$set": {"commentary": commentary}}}
 
+<<<<<<< HEAD
         logger.info(
             "LINKEDIN_EDIT_REQ post_urn=%s commentary_len=%d",
             valid_urn,
             len(commentary),
         )
+=======
+        payload = {
+            "patch": {
+                "$set": {
+                    "commentary": self._escape_little_text(new_text.strip())
+                }
+            }
+        }
+>>>>>>> 356ee57 (Update project code)
 
         response = self.session.post(
             url,
