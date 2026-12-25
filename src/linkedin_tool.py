@@ -1,5 +1,7 @@
+import logging
 import mimetypes
 import os
+import sys
 from pathlib import Path
 from urllib.parse import quote
 
@@ -8,6 +10,15 @@ from dotenv import load_dotenv
 
 ENV_PATH = Path(__file__).resolve().parent.parent / ".env"
 load_dotenv(dotenv_path=ENV_PATH)
+
+logger = logging.getLogger("devjourney-mcp")
+if not logger.handlers:
+    _handler = logging.StreamHandler(sys.stderr)
+    _handler.setFormatter(
+        logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s")
+    )
+    logger.addHandler(_handler)
+    logger.setLevel(logging.INFO)
 
 
 class LinkedInTool:
@@ -66,6 +77,17 @@ class LinkedInTool:
                 f"Verify the URN or endpoint. Details: {detail}"
             )
         return f"LinkedIn API Error ({status}) while {action}: {detail}"
+
+    def _normalize_commentary(self, text: str) -> str:
+        if not isinstance(text, str):
+            raise ValueError("Post text must be a string")
+        cleaned = text.replace("\r\n", "\n").strip()
+        if not cleaned:
+            raise ValueError("Post text cannot be empty")
+        # Unescape literal \n only when an MCP client sent a single-line escaped string
+        if "\n" not in cleaned and "\\n" in cleaned:
+            cleaned = cleaned.replace("\\r\\n", "\n").replace("\\n", "\n")
+        return cleaned
 
     def _normalize_optional_path(self, image_path) -> Path | None:
         if image_path is None:
@@ -204,16 +226,14 @@ class LinkedInTool:
         alt_text="Attached image",
         title=None,
     ):
-        if not isinstance(text, str) or not text.strip():
-            raise ValueError("Post text cannot be empty")
-
+        commentary = self._normalize_commentary(text)
         valid_image_urn = self._normalize_optional_image_urn(image_urn)
         author_urn = self.get_member_urn()
 
         post_url = f"{self.BASE_URL}/rest/posts"
         payload = {
             "author": author_urn,
-            "commentary": text.strip(),
+            "commentary": commentary,
             "visibility": "PUBLIC",
             "distribution": {
                 "feedDistribution": "MAIN_FEED",
@@ -233,6 +253,14 @@ class LinkedInTool:
                 media_payload["title"] = title.strip()
             payload["content"] = {"media": media_payload}
 
+        logger.info(
+            "LINKEDIN_CREATE_REQ commentary_len=%d lines=%d has_image=%s first_line=%r",
+            len(commentary),
+            len(commentary.splitlines()),
+            bool(valid_image_urn),
+            commentary.splitlines()[0],
+        )
+
         response = self.session.post(
             post_url,
             headers=self.json_headers,
@@ -245,10 +273,17 @@ class LinkedInTool:
             response.headers.get("x-restli-id")
             or response.headers.get("X-RestLi-Id")
         )
+        logger.info(
+            "LINKEDIN_CREATE_RES status=%s post_id=%s body=%s",
+            response.status_code,
+            post_id,
+            (response.text or "")[:300],
+        )
 
         return {
             "success": True,
             "post_id": post_id,
+            "commentary_len": len(commentary),
             "has_image": bool(valid_image_urn),
             "message": "LinkedIn post published successfully",
         }
@@ -264,9 +299,7 @@ class LinkedInTool:
         alt_text="Attached image",
         title=None,
     ):
-        if not isinstance(text, str) or not text.strip():
-            raise ValueError("Post text cannot be empty")
-
+        commentary = self._normalize_commentary(text)
         resolved_path = self._normalize_optional_path(image_path)
 
         image_result = None
@@ -277,7 +310,7 @@ class LinkedInTool:
             image_urn = image_result["image_urn"]
 
         post_result = self.create_post(
-            text=text,
+            text=commentary,
             image_urn=image_urn,
             alt_text=alt_text,
             title=title,
@@ -295,14 +328,33 @@ class LinkedInTool:
         }
 
     # --------------------------------
-    # 6. EDIT POST (PARTIAL_UPDATE)
+    # 6. GET POST (VERIFY STORED TEXT)
+    # --------------------------------
+
+    def get_post(self, post_urn: str) -> dict:
+        valid_urn = self._validate_post_urn(post_urn)
+        encoded_urn = quote(valid_urn, safe="")
+        url = f"{self.BASE_URL}/rest/posts/{encoded_urn}"
+
+        response = self.session.get(url, headers=self.headers, timeout=30)
+        self._handle_response(response, f"fetching post {valid_urn}")
+
+        data = response.json()
+        commentary = data.get("commentary", "")
+        return {
+            "post_urn": valid_urn,
+            "commentary_len": len(commentary),
+            "commentary": commentary,
+            "lifecycleState": data.get("lifecycleState"),
+        }
+
+    # --------------------------------
+    # 7. EDIT POST (PARTIAL_UPDATE)
     # --------------------------------
 
     def edit_post(self, post_urn: str, new_text: str) -> dict:
         valid_urn = self._validate_post_urn(post_urn)
-
-        if not isinstance(new_text, str) or not new_text.strip():
-            raise ValueError("new_text cannot be empty")
+        commentary = self._normalize_commentary(new_text)
 
         encoded_urn = quote(valid_urn, safe="")
         url = f"{self.BASE_URL}/rest/posts/{encoded_urn}"
@@ -311,7 +363,13 @@ class LinkedInTool:
             **self.json_headers,
             "X-RestLi-Method": "PARTIAL_UPDATE",
         }
-        payload = {"patch": {"$set": {"commentary": new_text.strip()}}}
+        payload = {"patch": {"$set": {"commentary": commentary}}}
+
+        logger.info(
+            "LINKEDIN_EDIT_REQ post_urn=%s commentary_len=%d",
+            valid_urn,
+            len(commentary),
+        )
 
         response = self.session.post(
             url,
@@ -325,12 +383,13 @@ class LinkedInTool:
             "success": True,
             "action": "edited",
             "post_urn": valid_urn,
+            "commentary_len": len(commentary),
             "status_code": response.status_code,
             "message": "LinkedIn post updated successfully",
         }
 
     # --------------------------------
-    # 7. DELETE POST
+    # 8. DELETE POST
     # --------------------------------
 
     def delete_post(self, post_urn: str) -> dict:
