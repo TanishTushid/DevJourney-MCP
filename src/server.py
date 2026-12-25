@@ -1,35 +1,21 @@
-
 import logging
 import os
 import sys
 import traceback
-from functools import lru_cache
 
 from dotenv import load_dotenv
 from mcp.server import MCPServer
 
 load_dotenv()
 
-# ========================================
-# LOGGING CONFIGURATION
-# ========================================
-
 logger = logging.getLogger("devjourney-mcp")
-
 if not logger.handlers:
     handler = logging.StreamHandler(sys.stderr)
     handler.setFormatter(
-        logging.Formatter(
-            "%(asctime)s [%(levelname)s] %(name)s: %(message)s"
-        )
+        logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s")
     )
     logger.addHandler(handler)
     logger.setLevel(logging.INFO)
-
-
-# ========================================
-# IMPORT TOOLS
-# ========================================
 
 try:
     from src.github_tool import GitHubTool
@@ -39,51 +25,33 @@ except ImportError:
     from linkedin_tool import LinkedInTool
 
 
-# ========================================
+# ----------------------------------------
 # INITIALIZE MCP SERVER
-# ========================================
+# ----------------------------------------
 
 mcp = MCPServer("DevJourney MCP")
 
 
-# ========================================
+# ----------------------------------------
 # LAZY INTEGRATIONS
-# ========================================
+# ----------------------------------------
 
-@lru_cache(maxsize=1)
+_github_client: GitHubTool | None = None
+_linkedin_client: LinkedInTool | None = None
+
+
 def get_github() -> GitHubTool:
-    return GitHubTool()
+    global _github_client
+    if _github_client is None:
+        _github_client = GitHubTool()
+    return _github_client
 
 
-@lru_cache(maxsize=1)
 def get_linkedin() -> LinkedInTool:
-    return LinkedInTool()
-
-
-# ========================================
-# COMMON LINKEDIN TEXT LOGGER
-# ========================================
-
-def log_linkedin_text(action: str, text: str):
-
-    if not isinstance(text, str):
-        logger.error(
-            "LinkedIn %s: text is not a string. Type=%s",
-            action,
-            type(text).__name__,
-        )
-        raise TypeError("LinkedIn post text must be a string")
-
-    logger.info(
-        "LinkedIn %s INPUT | Characters=%d | Lines=%d | Preview=%r",
-        action,
-        len(text),
-        len(text.splitlines()),
-        text[:200],
-    )
-
-    if not text.strip():
-        raise ValueError("LinkedIn post text cannot be empty")
+    global _linkedin_client
+    if _linkedin_client is None:
+        _linkedin_client = LinkedInTool()
+    return _linkedin_client
 
 
 # ========================================
@@ -103,19 +71,18 @@ def get_repo_structure() -> dict:
 
 
 @mcp.tool()
-def check_solution_exists(
-    topic: str,
-    problem_slug: str,
-) -> dict:
-    """Check whether a LeetCode solution exists on GitHub."""
-
+def check_solution_exists(topic: str, problem_slug: str) -> dict:
+    """
+    Check whether a LeetCode solution already exists in a topic folder on GitHub (read-only).
+    """
     try:
-        return get_github().solution_exists(
-            topic=topic,
-            problem_slug=problem_slug,
-        )
+        return get_github().solution_exists(topic=topic, problem_slug=problem_slug)
     except Exception:
-        logger.exception("check_solution_exists failed")
+        logger.exception(
+            "check_solution_exists failed for topic=%r problem_slug=%r",
+            topic,
+            problem_slug,
+        )
         raise
 
 
@@ -126,8 +93,7 @@ def upload_solution(
     content: str,
     commit_message: str | None = None,
 ) -> dict:
-    """Upload a LeetCode solution to GitHub."""
-
+    """Upload a LeetCode solution into its corresponding DSA folder."""
     return get_github().upload_solution(
         topic=topic,
         filename=filename,
@@ -143,155 +109,74 @@ def upload_solution(
 @mcp.tool()
 def get_linkedin_profile() -> dict:
     """Get authenticated LinkedIn profile information."""
-
     return get_linkedin().get_profile()
 
 
 @mcp.tool()
 def get_linkedin_member_urn() -> str:
-    """Get authenticated LinkedIn member URN."""
-
+    """Get the authenticated LinkedIn member URN."""
     return get_linkedin().get_member_urn()
 
 
 @mcp.tool()
-def upload_linkedin_image(
-    image_path: str,
-) -> dict:
+def upload_linkedin_image(image_path: str) -> dict:
     """Upload an image to LinkedIn."""
+    cleaned_path = image_path.strip()
+    if not cleaned_path:
+        raise ValueError("image_path cannot be empty")
+    return get_linkedin().upload_image(cleaned_path)
 
-    return get_linkedin().upload_image(image_path)
-
-
-# ========================================
-# CREATE LINKEDIN POST
-# ========================================
 
 @mcp.tool()
 def create_linkedin_post(
     text: str,
     image_urn: str | None = None,
 ) -> dict:
-    """
-    Publish a LinkedIn post.
-
-    Supports multiline text and optional images.
-    """
-
+    """Publish a LinkedIn post (image is optional)."""
+    cleaned_urn = image_urn.strip() if isinstance(image_urn, str) and image_urn.strip() else None
+    logger.info("create_linkedin_post text_len=%d has_image_urn=%s", len(text), bool(cleaned_urn))
     try:
-        log_linkedin_text("CREATE", text)
-
-        result = get_linkedin().create_post(
-            text=text,
-            image_urn=image_urn,
-        )
-
-        logger.info(
-            "LinkedIn CREATE RESULT | %s",
-            result,
-        )
-
-        return result
-
+        return get_linkedin().create_post(text=text, image_urn=cleaned_urn)
     except Exception:
         logger.exception("create_linkedin_post failed")
         raise
 
-
-# ========================================
-# PUBLISH LINKEDIN IMAGE POST
-# ========================================
 
 @mcp.tool()
 def publish_linkedin_image_post(
     text: str,
     image_path: str | None = None,
 ) -> dict:
-    """Publish a LinkedIn post with an optional image."""
-
+    """Publish a LinkedIn post, optionally uploading an image first."""
+    cleaned_path = image_path.strip() if isinstance(image_path, str) and image_path.strip() else None
+    logger.info("publish_linkedin_image_post text_len=%d has_image_path=%s", len(text), bool(cleaned_path))
     try:
-        log_linkedin_text("IMAGE POST", text)
-
-        result = get_linkedin().publish_image_post(
-            text=text,
-            image_path=image_path,
-        )
-
-        logger.info(
-            "LinkedIn IMAGE POST RESULT | %s",
-            result,
-        )
-
-        return result
-
+        return get_linkedin().publish_image_post(text=text, image_path=cleaned_path)
     except Exception:
         logger.exception("publish_linkedin_image_post failed")
         raise
 
-
-# ========================================
-# EDIT LINKEDIN POST
-# ========================================
 
 @mcp.tool()
 def edit_linkedin_post(
     post_urn: str,
     new_text: str,
 ) -> dict:
-    """
-    Edit the commentary text of an existing LinkedIn post.
-    """
-
+    """Edit the commentary text of an existing LinkedIn post via PARTIAL_UPDATE."""
     try:
-        log_linkedin_text("EDIT", new_text)
-
-        result = get_linkedin().edit_post(
-            post_urn=post_urn,
-            new_text=new_text,
-        )
-
-        logger.info(
-            "LinkedIn EDIT RESULT | %s",
-            result,
-        )
-
-        return result
-
+        return get_linkedin().edit_post(post_urn=post_urn, new_text=new_text)
     except Exception:
-        logger.exception(
-            "edit_linkedin_post failed for post_urn=%r",
-            post_urn,
-        )
+        logger.exception("edit_linkedin_post failed for post_urn=%r", post_urn)
         raise
 
 
-# ========================================
-# DELETE LINKEDIN POST
-# ========================================
-
 @mcp.tool()
-def delete_linkedin_post(
-    post_urn: str,
-) -> dict:
-    """Delete an existing LinkedIn post."""
-
+def delete_linkedin_post(post_urn: str) -> dict:
+    """Delete an existing LinkedIn post by its post URN."""
     try:
-        result = get_linkedin().delete_post(
-            post_urn=post_urn,
-        )
-
-        logger.info(
-            "LinkedIn DELETE RESULT | %s",
-            result,
-        )
-
-        return result
-
+        return get_linkedin().delete_post(post_urn=post_urn)
     except Exception:
-        logger.exception(
-            "delete_linkedin_post failed for post_urn=%r",
-            post_urn,
-        )
+        logger.exception("delete_linkedin_post failed for post_urn=%r", post_urn)
         raise
 
 
@@ -300,45 +185,30 @@ def delete_linkedin_post(
 # ========================================
 
 if __name__ == "__main__":
-
-    transport = os.getenv(
-        "MCP_TRANSPORT",
-        "streamable-http",
-    ).strip().lower()
-
+    transport = os.getenv("MCP_TRANSPORT", "streamable-http").strip().lower()
     host = os.getenv("HOST", "0.0.0.0")
     port = int(os.getenv("PORT", "8000"))
     path = os.getenv("MCP_HTTP_PATH", "/mcp")
 
-    print(
-        f"Starting DevJourney MCP "
-        f"transport={transport} "
-        f"host={host} "
-        f"port={port} "
-        f"path={path}",
-        file=sys.stderr,
-        flush=True,
+    logger.info(
+        "Starting DevJourney MCP transport=%s host=%s port=%s path=%s",
+        transport,
+        host,
+        port,
+        path,
     )
 
     try:
-
         if transport == "streamable-http":
-
             mcp.run(
                 transport="streamable-http",
                 host=host,
                 port=port,
                 streamable_http_path=path,
             )
-
         else:
-
-            mcp.run(
-                transport="stdio",
-            )
-
+            mcp.run(transport="stdio")
     except Exception:
-
         traceback.print_exc(file=sys.stderr)
         sys.stderr.flush()
         raise
