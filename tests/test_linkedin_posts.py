@@ -47,6 +47,7 @@ class TestLinkedInPostManagement(unittest.TestCase):
                 "success": True,
                 "action": "edited",
                 "post_urn": urn,
+                "commentary_len": 21,
                 "status_code": 204,
                 "message": "LinkedIn post updated successfully",
             },
@@ -68,6 +69,40 @@ class TestLinkedInPostManagement(unittest.TestCase):
             call_args.kwargs["json"],
             {"patch": {"$set": {"commentary": "Updated LinkedIn post"}}},
         )
+
+    def test_little_text_escaping_preserves_multiline_and_pipe(self):
+        self.li.session.post.return_value = _mock_response(201, "")
+        self.li.person_id = "test_sub"
+        raw_text = (
+            "1001 Days of LeetCode | Day 85 🚀\n\n"
+            "Problems Solved: 2\n\n"
+            "✅ LC 160: Intersection of Two Linked Lists — Two-pointer switching.\n\n"
+            "#LeetCode #Python"
+        )
+        expected_commentary = (
+            "1001 Days of LeetCode \\| Day 85 🚀\n\n"
+            "Problems Solved: 2\n\n"
+            "✅ LC 160: Intersection of Two Linked Lists — Two-pointer switching.\n\n"
+            "\\#LeetCode \\#Python"
+        )
+
+        res = self.li.create_post(raw_text)
+        self.assertTrue(res["success"])
+        sent_payload = self.li.session.post.call_args.kwargs["json"]
+        self.assertEqual(sent_payload["commentary"], expected_commentary)
+
+        self.li.session.post.reset_mock()
+        self.li.session.post.return_value = _mock_response(201, "")
+        pub_res = self.li.publish_image_post(raw_text)
+        self.assertTrue(pub_res["success"])
+        pub_payload = self.li.session.post.call_args.kwargs["json"]
+        self.assertEqual(pub_payload["commentary"], expected_commentary)
+
+        self.li.session.post.reset_mock()
+        self.li.session.post.return_value = _mock_response(204, "")
+        self.li.edit_post("urn:li:share:12345", raw_text)
+        edit_payload = self.li.session.post.call_args.kwargs["json"]
+        self.assertEqual(edit_payload["patch"]["$set"]["commentary"], expected_commentary)
 
     def test_edit_post_success_ugc_post_urn(self):
         self.li.session.post.return_value = _mock_response(200)
