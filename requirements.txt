@@ -2,7 +2,4 @@
 requests
 python-dotenv
 mcp[cli]
-sqlalchemy>=2.0
-psycopg[binary]
-alembic
 tzdata

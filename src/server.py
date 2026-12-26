@@ -18,16 +18,12 @@ if not logger.handlers:
     logger.setLevel(logging.INFO)
 
 try:
-    from src.database.connection import create_db_engine, create_session_factory, init_db
-    from src.database.repository import DevJourneyRepository
     from src.github_tool import GitHubTool
     from src.leetcode_tool import LeetCodeTool
     from src.linkedin_tool import LinkedInTool
     from src.services.publishing_service import PublishingService
     from src.services.submission_service import SubmissionService
 except ImportError:
-    from database.connection import create_db_engine, create_session_factory, init_db
-    from database.repository import DevJourneyRepository
     from github_tool import GitHubTool
     from leetcode_tool import LeetCodeTool
     from linkedin_tool import LinkedInTool
@@ -49,7 +45,6 @@ mcp = MCPServer("DevJourney MCP")
 _github_client: GitHubTool | None = None
 _linkedin_client: LinkedInTool | None = None
 _leetcode_client: LeetCodeTool | None = None
-_repository: DevJourneyRepository | None = None
 _submission_service: SubmissionService | None = None
 _publishing_service: PublishingService | None = None
 
@@ -75,21 +70,12 @@ def get_leetcode() -> LeetCodeTool:
     return _leetcode_client
 
 
-def get_repository() -> DevJourneyRepository:
-    global _repository
-    if _repository is None:
-        engine = create_db_engine()
-        init_db(engine)
-        _repository = DevJourneyRepository(create_session_factory(engine))
-    return _repository
-
-
 def get_submission_service() -> SubmissionService:
     global _submission_service
     if _submission_service is None:
         _submission_service = SubmissionService(
             leetcode_tool=get_leetcode(),
-            repository=get_repository(),
+            github_tool=get_github(),
         )
     return _submission_service
 
@@ -98,9 +84,8 @@ def get_publishing_service() -> PublishingService:
     global _publishing_service
     if _publishing_service is None:
         _publishing_service = PublishingService(
-            repository=get_repository(),
-            github_tool=get_github(),
             leetcode_tool=get_leetcode(),
+            github_tool=get_github(),
             linkedin_tool=get_linkedin(),
         )
     return _publishing_service
@@ -302,11 +287,11 @@ def analyze_daily_activity(
     fetch_details: bool = True,
 ) -> dict:
     """
-    Fetch LeetCode submissions for a date (Asia/Kolkata), group by problem, store new records in PostgreSQL, and list pending questions.
+    Fetch LeetCode submissions for a date (Asia/Kolkata), group by problem, and check GitHub upload status.
 
     Args:
         target_date: Optional YYYY-MM-DD date string (defaults to today in Asia/Kolkata).
-        fetch_details: Whether to fetch problem metadata and accepted source code for new submissions.
+        fetch_details: Whether to fetch problem metadata and tags for submissions.
     """
     try:
         return get_submission_service().analyze_daily_activity(
@@ -319,52 +304,27 @@ def analyze_daily_activity(
 
 
 @mcp.tool()
-def get_pending_questions(platform: str | None = None) -> dict:
+def get_pending_questions(days: int = 7) -> dict:
     """
-    Get all accepted LeetCode questions still pending GitHub upload and/or LinkedIn publication, preserving original solve dates.
+    Get accepted LeetCode questions from the last N days that are not yet uploaded to GitHub, preserving original solve dates.
 
     Args:
-        platform: Optional filter: 'github', 'linkedin', or omit for any pending platform.
+        days: Number of recent days in Asia/Kolkata to inspect (1-30, default 7).
     """
     try:
-        return get_publishing_service().get_pending_questions(platform=platform)
+        return get_publishing_service().get_pending_questions(days=days)
     except Exception:
-        logger.exception("get_pending_questions failed for platform=%r", platform)
+        logger.exception("get_pending_questions failed for days=%r", days)
         raise
 
 
 @mcp.tool()
-def mark_questions_published(
-    submission_ids: list[int],
-    platform: str,
-    linkedin_post_id: str | None = None,
-) -> dict:
+def get_coding_history(limit: int = 20, offset: int = 0) -> dict:
     """
-    Mark accepted submissions as published on GitHub and/or LinkedIn in PostgreSQL.
+    Retrieve paginated LeetCode submission history directly from LeetCode.
 
     Args:
-        submission_ids: List of numeric LeetCode submission IDs to mark.
-        platform: Target platform: 'github', 'linkedin', or 'both'.
-        linkedin_post_id: Optional LinkedIn post URN when marking LinkedIn as published.
-    """
-    try:
-        return get_publishing_service().mark_questions_published(
-            submission_ids=submission_ids,
-            platform=platform,
-            linkedin_post_id=linkedin_post_id,
-        )
-    except Exception:
-        logger.exception("mark_questions_published failed for platform=%r", platform)
-        raise
-
-
-@mcp.tool()
-def get_coding_history(limit: int = 50, offset: int = 0) -> dict:
-    """
-    Retrieve persisted LeetCode submission and publishing history from PostgreSQL.
-
-    Args:
-        limit: Maximum number of records to return (1-200, default 50).
+        limit: Maximum number of records to return (1-50, default 20).
         offset: Pagination offset (default 0).
     """
     try:
@@ -377,16 +337,19 @@ def get_coding_history(limit: int = 50, offset: int = 0) -> dict:
 @mcp.tool()
 def upload_pending_solutions_to_github(
     submission_ids: list[int] | None = None,
+    days: int = 7,
 ) -> dict:
     """
-    Upload pending accepted LeetCode solutions to GitHub, preventing duplicates and updating PostgreSQL status.
+    Upload pending accepted LeetCode Python solutions to GitHub, preventing duplicates.
 
     Args:
-        submission_ids: Optional list of specific submission IDs (defaults to all GitHub-pending accepted questions).
+        submission_ids: Optional list of specific submission IDs (defaults to pending accepted questions from the last N days).
+        days: Number of recent days to check when submission_ids is omitted (default 7).
     """
     try:
         return get_publishing_service().upload_pending_to_github(
-            submission_ids=submission_ids
+            submission_ids=submission_ids,
+            days=days,
         )
     except Exception:
         logger.exception("upload_pending_solutions_to_github failed")
@@ -398,20 +361,23 @@ def prepare_daily_linkedin_post(
     day_number: int,
     techniques: dict[str, str] | None = None,
     submission_ids: list[int] | None = None,
+    days: int = 7,
 ) -> dict:
     """
-    Generate a combined LinkedIn progress post draft from all pending unpublished questions, preserving original solve dates. Does NOT publish.
+    Generate a combined LinkedIn progress post draft from pending or specified questions, preserving original solve dates. Does NOT publish.
 
     Args:
         day_number: Challenge day number (e.g. 87).
         techniques: Optional mapping of problem ID or title_slug to a short technique summary.
-        submission_ids: Optional subset of pending submission IDs to include.
+        submission_ids: Optional list of submission IDs to include.
+        days: Number of recent days to check when submission_ids is omitted (default 7).
     """
     try:
         return get_publishing_service().prepare_daily_linkedin_post(
             day_number=day_number,
             techniques=techniques,
             submission_ids=submission_ids,
+            days=days,
         )
     except Exception:
         logger.exception("prepare_daily_linkedin_post failed")
@@ -421,23 +387,20 @@ def prepare_daily_linkedin_post(
 @mcp.tool()
 def publish_daily_linkedin_post(
     text: str,
-    submission_ids: list[int],
     approved: bool = False,
     image_path: str | None = None,
 ) -> dict:
     """
-    Publish an approved daily LinkedIn post and mark the included submissions as published in PostgreSQL.
+    Publish an approved daily LinkedIn post.
 
     Args:
         text: Approved LinkedIn post text.
-        submission_ids: List of submission IDs covered by the post.
         approved: Must be explicitly set to True after user confirmation.
         image_path: Optional image path to attach to the post.
     """
     try:
         return get_publishing_service().publish_daily_linkedin_post(
             text=text,
-            submission_ids=submission_ids,
             approved=approved,
             image_path=image_path,
         )
