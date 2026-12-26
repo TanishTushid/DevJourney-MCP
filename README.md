@@ -6,7 +6,7 @@
 
 ## Workflow
 
-![DevJourney MCP Workflow](assets/workflow.png)
+![DevJourney MCP Workflow](assets/assets/workflow-1.png)
 
 1. **You** — Ask your AI agent to check today's LeetCode activity, review pending questions, upload solutions, or prepare a LinkedIn update.
 2. **AI Agent** — Selects the appropriate MCP tools and respects approval gates before publishing.
